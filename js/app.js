@@ -220,6 +220,12 @@
   $('#overlay').onclick=closeAll;$$('[data-close]').forEach(b=>b.onclick=closeAll);$('#year').textContent=new Date().getFullYear();
   $('#supportFab').onclick=()=>supportOpen?closeSupport():openSupport();$('#supportClose').onclick=closeSupport;$('#footerChat').onclick=openSupport;$('#supportStartForm').onsubmit=e=>{e.preventDefault();startSupport(e.currentTarget)};$('#supportMessageForm').onsubmit=e=>{e.preventDefault();sendSupport(e.currentTarget)};
   $('#mobileMenuBtn').onclick=()=>document.querySelector('.navlinks')?.classList.toggle('mobile-open');
+  // In-page links: close the mobile menu and scroll reliably (some browsers skip CSS smooth scrolling).
+  document.addEventListener('click',e=>{const nav=document.querySelector('.navlinks');const a=e.target.closest('a[href^="#"]');
+    if(nav&&nav.classList.contains('mobile-open')&&!e.target.closest('.navlinks')&&!e.target.closest('#mobileMenuBtn'))nav.classList.remove('mobile-open');
+    if(!a)return;const id=a.getAttribute('href');if(id.length<2)return;const t=document.querySelector(id);if(!t)return;
+    e.preventDefault();nav?.classList.remove('mobile-open');const top=Math.max(0,t.getBoundingClientRect().top+scrollY-80);
+    history.replaceState(null,'',id);window.scrollTo({top,behavior:'smooth'});const y0=scrollY;setTimeout(()=>{if(Math.abs(scrollY-y0)<2&&Math.abs(scrollY-top)>2)window.scrollTo({top,behavior:'instant'});},450);});
   if(supportToken)refreshSupportChat();setInterval(()=>{if(supportToken)refreshSupportChat(true);},6000);
   updateMyOrdersBadge();setInterval(()=>{if($('#trackModal')?.classList.contains('show')&&ordersAnchor())loadMyOrders(true);},15000);
 
