@@ -4,3 +4,8 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: same-origin
+
+/js/*
+  Cache-Control: no-cache
+/css/*
+  Cache-Control: no-cache
