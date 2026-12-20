@@ -22,6 +22,8 @@
   const show = el => { $('#overlay')?.classList.add('show'); el?.classList.add('show'); document.body.style.overflow='hidden'; };
   const closeAll = () => { $('#overlay')?.classList.remove('show'); $$('.show.drawer,.show.modal').forEach(x=>x.classList.remove('show')); document.body.style.overflow=''; };
 
+  // supabase-js hides the edge function's own message on non-2xx replies; read it from the response body.
+  async function callFn(name,body){const {data,error}=await sb.functions.invoke(name,{body});if(error){let msg=error.message;try{const j=await error.context?.json();if(j&&j.error)msg=j.error;}catch{}throw new Error(msg);}if(data?.error)throw new Error(data.error);return data;}
   function getDemo(key, fallback){ try{return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;}catch{return fallback;} }
 
   async function loadData({silent=false}={}) {
@@ -37,11 +39,10 @@
         sb.from('delivery_methods').select('*').eq('active',true).order('sort_order'),
         sb.from('payment_methods').select('*').eq('active',true).order('sort_order')
       ]);
-      if(pr.error) console.error(pr.error); else products=pr.data||[];
+      if(pr.error){console.error(pr.error);if(!silent)toast('Could not load products. Please check your connection and refresh.');} else products=pr.data||[];
       if(!sr.error && sr.data) settings={...settings,...sr.data};
       if(!dr.error) deliveryMethods=dr.data||[];
       if(!pm.error) paymentMethods=pm.data||[];
-      if(!products.length) products=window.SHOKHER_SEED_PRODUCTS;
     }
     applySettings();
     renderCategories();
@@ -145,7 +146,7 @@
   function addToCart(id){
     if(settings.store_open===false){toast('New orders are temporarily paused.');return;}
     const p=products.find(x=>String(x.id)===String(id)); if(!p||p.stock_count<=0)return;
-    const row=cart.find(x=>String(x.id)===String(id)); if(row)row.qty=Math.min(row.qty+1,p.stock_count||99); else cart.push({id:p.id,qty:1}); saveCart(); toast('Added to cart');
+    const row=cart.find(x=>String(x.id)===String(id)); if(row)row.qty=Math.min(row.qty+1,Math.min(20,p.stock_count||20)); else cart.push({id:p.id,qty:1}); saveCart(); toast('Added to cart');
   }
   function cartRows(){return cart.map(c=>({c,p:products.find(p=>String(p.id)===String(c.id))})).filter(x=>x.p)}
   function renderCart(){
@@ -153,7 +154,7 @@
     $('#cartItems').innerHTML=rows.length?rows.map(({c,p})=>`<div class="cart-item"><img src="${esc(p.image_url||'assets/logo.jpg')}"><div><h4>${esc(pname(p))}</h4><small>${money(p.price)}</small><div class="qty"><button data-dec="${p.id}">−</button><span>${c.qty}</span><button data-inc="${p.id}">+</button></div></div><button style="border:0;background:none;color:#a88787" data-remove="${p.id}">×</button></div>`).join(''):'<div class="empty">Your cart is empty.</div>';
     $('#cartSubtotal').textContent=money(rows.reduce((s,x)=>s+x.p.price*x.c.qty,0));
     $('#checkoutBtn').disabled=!rows.length||settings.store_open===false;
-    $$('[data-inc]').forEach(b=>b.onclick=()=>{const row=cart.find(x=>String(x.id)===b.dataset.inc),p=products.find(x=>String(x.id)===b.dataset.inc);row.qty=Math.min(row.qty+1,p.stock_count||99);saveCart();});
+    $$('[data-inc]').forEach(b=>b.onclick=()=>{const row=cart.find(x=>String(x.id)===b.dataset.inc),p=products.find(x=>String(x.id)===b.dataset.inc);row.qty=Math.min(row.qty+1,Math.min(20,p.stock_count||20));saveCart();});
     $$('[data-dec]').forEach(b=>b.onclick=()=>{const row=cart.find(x=>String(x.id)===b.dataset.dec);row.qty--;if(row.qty<1)cart=cart.filter(x=>String(x.id)!==b.dataset.dec);saveCart();});
     $$('[data-remove]').forEach(b=>b.onclick=()=>{cart=cart.filter(x=>String(x.id)!==b.dataset.remove);saveCart();});
   }
@@ -174,7 +175,7 @@
     try{
       let result;
       if(demoMode){const code=`SS-DEMO-${Math.floor(1000+Math.random()*9000)}`,d=selectedDelivery(),p=selectedPayment();result={order_code:code,...checkoutTotals()};const orders=getDemo('shokher_demo_orders',[]);orders.unshift({...payload,...result,delivery_method_name:d?.name,payment_method_name:p?.name,status:'awaiting_verification',payment_status:'submitted',created_at:new Date().toISOString(),items:cartRows().map(({c,p})=>({product_name:pname(p),unit_price:p.price,quantity:c.qty}))});localStorage.setItem('shokher_demo_orders',JSON.stringify(orders));}
-      else{const {data,error}=await sb.functions.invoke(cfg.CREATE_ORDER_FUNCTION,{body:payload});if(error)throw error;if(data?.error)throw new Error(data.error);result=data;}
+      else{result=await callFn(cfg.CREATE_ORDER_FUNCTION,payload);}
       rememberOrdersAnchor(result.order_code,payload.phone);cart=[];saveCart();closeAll();toast(`Order ${result.order_code} submitted`);alert(`Thank you! Your order ${result.order_code} was submitted for delivery-payment verification.\n\nOrder total: ${money(result.total)}\nCash on Delivery: ${money(result.cod_due)}\n\nYour order is now saved under My Orders.`);form.reset();applySettings();updateMyOrdersBadge();
     }catch(err){console.error(err);alert('Could not submit the order. '+(err.message||'Please try again.'));}finally{btn.disabled=false;btn.textContent='Submit order for verification';}
   }
@@ -201,7 +202,7 @@
   function demoSupportAll(){return getDemo('shokher_demo_support',[])} function saveDemoSupport(rows){localStorage.setItem('shokher_demo_support',JSON.stringify(rows))}
   async function supportRequest(body){
     if(demoMode){let rows=demoSupportAll();if(body.action==='open'){const now=new Date().toISOString(),token=crypto.randomUUID(),c={id:`demo-support-${Date.now()}`,public_token:token,customer_name:body.name,customer_email:body.email||'',customer_phone:body.phone||'',status:'open',created_at:now,updated_at:now,last_message_at:now,messages:[{id:`m-${Date.now()}`,sender:'customer',message:body.message,created_at:now,read_by_admin:false,read_by_customer:true}]};rows.unshift(c);saveDemoSupport(rows);return{token,conversation:c,messages:c.messages};}const c=rows.find(x=>x.public_token===body.token);if(!c)throw new Error('Conversation not found. Start a new chat.');if(body.action==='send'){const now=new Date().toISOString();c.status='open';c.last_message_at=now;c.updated_at=now;c.messages.push({id:`m-${Date.now()}`,sender:'customer',message:body.message,created_at:now,read_by_admin:false,read_by_customer:true});saveDemoSupport(rows);}return{token:c.public_token,conversation:c,messages:c.messages};}
-    const {data,error}=await sb.functions.invoke(cfg.SUPPORT_CHAT_FUNCTION,{body});if(error)throw error;if(data?.error)throw new Error(data.error);return data;
+    return await callFn(cfg.SUPPORT_CHAT_FUNCTION,body);
   }
   function renderSupportMessages(){const el=$('#supportMessages');if(!el)return;el.innerHTML=supportMessages.length?supportMessages.map(m=>`<div class="support-msg ${m.sender==='admin'?'from-admin':'from-customer'}"><div>${esc(m.message)}</div><small>${new Date(m.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small></div>`).join(''):'<div class="support-empty">No messages yet.</div>';el.scrollTop=el.scrollHeight;const latestAdmin=[...supportMessages].reverse().find(m=>m.sender==='admin'),seen=localStorage.getItem(supportSeenKey)||'',unread=latestAdmin&&(!seen||new Date(latestAdmin.created_at)>new Date(seen));$('#supportDot')?.classList.toggle('hidden',!unread||supportOpen);if(supportOpen&&latestAdmin)localStorage.setItem(supportSeenKey,latestAdmin.created_at);}
   async function refreshSupportChat(silent=true){if(!supportToken)return;try{const data=await supportRequest({action:'get',token:supportToken});supportMessages=data.messages||[];$('#supportStart').classList.add('hidden');$('#supportThread').classList.remove('hidden');renderSupportMessages();}catch(e){if(!silent)toast(e.message||'Could not load chat');if(String(e.message||'').includes('not found')){supportToken='';localStorage.removeItem(supportTokenKey);$('#supportStart').classList.remove('hidden');$('#supportThread').classList.add('hidden');}}}
@@ -219,7 +220,7 @@
   $('#overlay').onclick=closeAll;$$('[data-close]').forEach(b=>b.onclick=closeAll);$('#year').textContent=new Date().getFullYear();
   $('#supportFab').onclick=()=>supportOpen?closeSupport():openSupport();$('#supportClose').onclick=closeSupport;$('#footerChat').onclick=openSupport;$('#supportStartForm').onsubmit=e=>{e.preventDefault();startSupport(e.currentTarget)};$('#supportMessageForm').onsubmit=e=>{e.preventDefault();sendSupport(e.currentTarget)};
   $('#mobileMenuBtn').onclick=()=>document.querySelector('.navlinks')?.classList.toggle('mobile-open');
-  if(supportToken){refreshSupportChat();setInterval(()=>refreshSupportChat(true),6000);}
+  if(supportToken)refreshSupportChat();setInterval(()=>{if(supportToken)refreshSupportChat(true);},6000);
   updateMyOrdersBadge();setInterval(()=>{if($('#trackModal')?.classList.contains('show')&&ordersAnchor())loadMyOrders(true);},15000);
 
   function setupRealtime(){
